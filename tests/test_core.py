@@ -36,10 +36,21 @@ class CloudSettingsTest(unittest.TestCase):
                     self.assertTrue(state["has_key"])
                     self.assertNotIn("secret",state)
                     self.assertEqual(state["models"],["test/model"])
-                    cloud.action(server.connect,"selection",{"module":"chat","model":"test/model"})
+                    cloud.action(server.connect,"selection",{"model":"test/model"})
                     server.init_db()
-                    self.assertEqual(cloud.get(server.connect)["selected"]["chat"],"test/model")
-                    self.assertEqual(cloud.action(server.connect,"refresh",{})["models"],["test/model"])
+                    self.assertEqual(cloud.get(server.connect)["model"],"test/model")
+                    self.assertEqual(cloud.action(server.connect,"refresh",{})["model"],"test/model")
+                    with self.assertRaises(cloud.SettingsError):
+                        cloud.action(server.connect,"selection",{"module":"agents","model":"test/model"})
+                    with self.assertRaises(cloud.SettingsError):
+                        cloud.action(server.connect,"selection",{"model":"unknown"})
+                    with closing(server.connect()) as db, db:
+                        db.execute("DELETE FROM cloud_settings WHERE name='model'")
+                        cloud.write(db, "selected", '{"chat":"test/model","agents":"different"}')
+                    server.init_db()
+                    self.assertEqual(cloud.get(server.connect)["model"],"test/model")
+                    with closing(server.connect()) as db:
+                        self.assertIsNone(db.execute("SELECT value FROM cloud_settings WHERE name='selected'").fetchone())
                     self.assertFalse(cloud.action(server.connect,"clear",{})["has_key"])
         finally:
             server.DATA, server.DB = old_data, old_db

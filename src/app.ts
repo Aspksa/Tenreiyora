@@ -69,7 +69,7 @@ const ns = "http://www.w3.org/2000/svg";
 });
 void initialize();
 
-type CloudState = {has_key:boolean; models:string[]; selected:Record<string,string>};
+type CloudState = {has_key:boolean; models:string[]; model:string};
 const win = el<HTMLElement>("settings-window");
 const gear = el<HTMLButtonElement>("settings-open");
 const closeSettings = el<HTMLButtonElement>("settings-close");
@@ -82,21 +82,13 @@ const saveKey = el<HTMLButtonElement>("cloud-save");
 const refresh = el<HTMLButtonElement>("cloud-refresh");
 const clearKey = el<HTMLButtonElement>("cloud-clear");
 const notice = el("cloud-notice");
-const modelFields = el("model-fields");
-const modules = [["chat","Чат"],["agents","Агенты"],["skills","Скиллы"],["soul","Душа"],["memory","Память"]];
-let cloud:CloudState = {has_key:false,models:[],selected:{}};
+const modelSelect = el<HTMLSelectElement>("cloud-model");
+let cloud:CloudState = {has_key:false,models:[],model:""};
 let busy = false;
 let expanded = false;
 type Rect = {x:number;y:number;w:number;h:number};
 let restore:Rect|null = null;
-const selections = new Map<string,HTMLSelectElement>();
-for (const [module,label] of modules) {
-  const wrapper = document.createElement("label"); wrapper.className="model-field";
-  const name = document.createElement("span"); name.textContent=label;
-  const select = document.createElement("select"); select.setAttribute("aria-label",label);
-  select.addEventListener("change",()=>{void perform("selection",{module,model:select.value},"Выбор сохранён.");});
-  wrapper.append(name,select); modelFields.append(wrapper); selections.set(module,select);
-}
+modelSelect.addEventListener("change",()=>{void perform("selection",{model:modelSelect.value},"Общая модель сохранена.");});
 function report(message:string,isError=false):void {
   notice.textContent=message; notice.dataset.error=String(isError);
 }
@@ -104,10 +96,8 @@ function renderCloud():void {
   const state=el("cloud-state"); state.textContent=cloud.has_key?"Ключ сохранён":"Не подключено"; state.dataset.ok=String(cloud.has_key);
   keyInput.placeholder=cloud.has_key?"Ключ сохранён · введите новый для замены":"Введите API-ключ";
   el("model-count").textContent=cloud.models.length+" доступно";
-  for (const [module,select] of selections) {
-    select.replaceChildren(new Option("Не выбрана",""),...cloud.models.map(id=>new Option(id,id)));
-    select.value=cloud.selected[module]||""; select.disabled=busy||!cloud.has_key||!cloud.models.length;
-  }
+  modelSelect.replaceChildren(new Option("Выбрать модель",""),...cloud.models.map(id=>new Option(id,id)));
+  modelSelect.value=cloud.model; modelSelect.disabled=busy||!cloud.has_key||!cloud.models.length;
   saveKey.disabled=busy; keyInput.disabled=busy; reveal.disabled=busy;
   refresh.disabled=busy||!cloud.has_key; clearKey.disabled=busy||!cloud.has_key;
 }
@@ -142,7 +132,7 @@ el<HTMLFormElement>("cloud-key-form").addEventListener("submit",event=>{
   void perform("key",{key},"Ключ сохранён. Список моделей загружен.");
 });
 refresh.addEventListener("click",()=>{void perform("refresh",{},"Список моделей обновлён.");});
-clearKey.addEventListener("click",()=>{if(confirm("Удалить сохранённый ключ и выбранные модели?"))void perform("clear",{},"Ключ удалён.");});
+clearKey.addEventListener("click",()=>{if(confirm("Удалить сохранённый ключ и общую модель?"))void perform("clear",{},"Ключ удалён.");});
 reveal.addEventListener("click",()=>{keyInput.type=keyInput.type==="password"?"text":"password";reveal.setAttribute("aria-pressed",String(keyInput.type==="text"));});
 function rect():Rect{const r=win.getBoundingClientRect();return{x:r.left,y:r.top,w:r.width,h:r.height};}
 const clamp=(v:number,min:number,max:number)=>Math.min(Math.max(v,min),Math.max(min,max));

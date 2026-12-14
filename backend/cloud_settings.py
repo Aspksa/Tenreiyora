@@ -10,7 +10,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 URL = "https://foundation-models.api.cloud.ru/v1/models"
-MODULES = ("chat", "agents", "skills", "soul", "memory")
 LOCK = threading.RLock()
 
 class SettingsError(Exception):
@@ -73,6 +72,17 @@ def catalog(key):
 
 def init(db):
     db.execute("CREATE TABLE IF NOT EXISTS cloud_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    legacy = db.execute("SELECT value FROM cloud_settings WHERE name='selected'").fetchone()
+    if legacy:
+        previous = json.loads(legacy[0])
+        models = json.loads(read(db, "models", "[]"))
+        valid = {value for value in previous.values() if value in models}
+        model = previous.get("chat", "")
+        if model not in models:
+            model = next(iter(valid)) if len(valid) == 1 else ""
+        if not db.execute("SELECT 1 FROM cloud_settings WHERE name='model'").fetchone():
+            write(db, "model", model)
+        db.execute("DELETE FROM cloud_settings WHERE name='selected'")
 
 def read(db, name, default=""):
     row = db.execute("SELECT value FROM cloud_settings WHERE name=?", (name,)).fetchone()
@@ -83,7 +93,7 @@ def write(db, name, value):
 
 def status(db):
     return {"has_key": bool(read(db, "secret")), "models": json.loads(read(db, "models", "[]")),
-            "selected": json.loads(read(db, "selected", "{}"))}
+            "model": read(db, "model")}
 
 def get(connect):
     with LOCK, closing(connect()) as db:
@@ -102,7 +112,8 @@ def action(connect, action_name, payload):
             models = catalog(key)
             write(db, "secret", encrypted)
             write(db, "models", json.dumps(models))
-            write(db, "selected", "{}")
+            if read(db, "model") not in models:
+                write(db, "model", "")
         elif action_name == "refresh":
             secret = read(db, "secret")
             if not secret:
@@ -110,21 +121,16 @@ def action(connect, action_name, payload):
             key = protect(base64.b64decode(secret), decrypt=True).decode()
             models = catalog(key)
             write(db, "models", json.dumps(models))
-            selected = status(db)["selected"]
-            write(db, "selected", json.dumps({k:v for k,v in selected.items() if v in models}))
+            if read(db, "model") not in models:
+                write(db, "model", "")
         elif action_name == "selection":
-            module, model = payload.get("module"), payload.get("model")
-            if module not in MODULES or not isinstance(model, str):
-                raise SettingsError("Некорректный модуль или модель.")
+            model = payload.get("model")
+            if not isinstance(model, str) or "module" in payload:
+                raise SettingsError("Выберите одну общую модель.")
             state = status(db)
             if not state["has_key"] or (model and model not in state["models"]):
                 raise SettingsError("Модель недоступна для сохранённого ключа.")
-            selected = state["selected"]
-            if model:
-                selected[module] = model
-            else:
-                selected.pop(module, None)
-            write(db, "selected", json.dumps(selected))
+            write(db, "model", model)
         elif action_name == "clear":
             db.execute("DELETE FROM cloud_settings")
         else:

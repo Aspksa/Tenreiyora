@@ -38,10 +38,12 @@
         <div class="settings-actions"><button type="submit" id="cloud-save">Сохранить ключ</button><button type="button" id="cloud-refresh">Обновить модели</button><button type="button" id="cloud-clear">Удалить ключ</button></div>
       </form>
       <p class="muted">Ключ хранится локально, в зашифрованном виде Windows DPAPI. Список загружается автоматически после сохранения и при открытии настроек.</p>
-      <div class="model-heading"><h3>Модели</h3><span id="model-count" class="muted">0 доступно</span></div>
-      <div id="model-fields" class="model-fields"></div>
+      <div class="model-heading"><h3>Общая модель</h3><span id="model-count" class="muted">0 доступно</span></div>
+      <label class="sr" for="cloud-model">Общая модель Cloud.ru</label>
+      <select id="cloud-model" aria-describedby="model-description"><option value="">Выбрать модель</option></select>
+      <p class="muted" id="model-description">Одна модель для чата, агентов, скиллов, души и памяти.</p>
       <p id="cloud-notice" role="status" aria-live="polite"></p>
-      <p class="muted">Выбор сохраняется автоматически. Генерация ответов и запуск агентов пока не подключены.</p>
+      <p class="muted">Общий выбор сохраняется автоматически. Генерация ответов и запуск агентов пока не подключены.</p>
     </div>
     <button id="settings-resize" type="button" class="resize-grip" title="Изменить размер (или стрелки клавиатуры)" aria-label="Изменить размер окна"></button>
   </section>

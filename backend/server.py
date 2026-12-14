@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
@@ -34,7 +34,7 @@ def init_db():
           id INTEGER PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
           content TEXT NOT NULL, created_at TEXT NOT NULL)""")
         cloud_settings.init(db)
-        db.execute("PRAGMA user_version=2")
+        db.execute("PRAGMA user_version=3")
 
 class Handler(BaseHTTPRequestHandler):
     def local(self):
