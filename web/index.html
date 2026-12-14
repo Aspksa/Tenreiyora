@@ -8,7 +8,7 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><span class="brand">TENREIYORA</span><span id="health" role="status">Подключение…</span></header>
+  <header><span class="brand">TENREIYORA</span><div class="top-actions"><span id="health" role="status">Подключение…</span><button id="settings-open" class="icon-btn" type="button" aria-label="Настройки проекта" title="Настройки проекта" aria-expanded="false" aria-controls="settings-window"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 14 5l3-.2.8 3 2.8 1.5-.9 2.7.9 2.7-2.8 1.5-.8 3-3-.2-2 2.5-2-2.5-3 .2-.8-3-2.8-1.5.9-2.7-.9-2.7 2.8-1.5.8-3 3 .2z"/><circle cx="12" cy="12" r="3.1"/></svg></button></div></header>
   <main>
     <section class="chat" aria-label="Чат">
       <h1>Диалог</h1>
@@ -28,5 +28,22 @@
       <p class="muted">Сферы — карта будущих модулей, не запущенные агенты.</p>
     </section>
   </main>
+  <section id="settings-window" class="settings-window" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
+    <div id="settings-drag" class="settings-bar"><h2 id="settings-title">Настройки</h2><div class="window-actions"><button type="button" class="icon-btn" id="settings-expand" title="Развернуть или восстановить" aria-label="Развернуть или восстановить">□</button><button type="button" class="icon-btn" id="settings-close" title="Закрыть" aria-label="Закрыть">×</button></div></div>
+    <div class="settings-body">
+      <div class="provider"><div><h3>Cloud.ru</h3><span class="muted">Foundation Models</span></div><span id="cloud-state" class="connection">Проверка…</span></div>
+      <form id="cloud-key-form" class="cloud-key-form" autocomplete="off">
+        <label for="cloud-key">API-ключ</label>
+        <div class="key-row"><input id="cloud-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="Введите API-ключ"><button type="button" id="cloud-reveal" class="icon-btn" title="Показать или скрыть ключ" aria-label="Показать или скрыть ключ" aria-pressed="false">◉</button></div>
+        <div class="settings-actions"><button type="submit" id="cloud-save">Сохранить ключ</button><button type="button" id="cloud-refresh">Обновить модели</button><button type="button" id="cloud-clear">Удалить ключ</button></div>
+      </form>
+      <p class="muted">Ключ хранится локально, в зашифрованном виде Windows DPAPI. Список загружается автоматически после сохранения и при открытии настроек.</p>
+      <div class="model-heading"><h3>Модели</h3><span id="model-count" class="muted">0 доступно</span></div>
+      <div id="model-fields" class="model-fields"></div>
+      <p id="cloud-notice" role="status" aria-live="polite"></p>
+      <p class="muted">Выбор сохраняется автоматически. Генерация ответов и запуск агентов пока не подключены.</p>
+    </div>
+    <button id="settings-resize" type="button" class="resize-grip" title="Изменить размер (или стрелки клавиатуры)" aria-label="Изменить размер окна"></button>
+  </section>
 </body>
 </html>

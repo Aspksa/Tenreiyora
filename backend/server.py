@@ -9,11 +9,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+if __package__:
+    from . import cloud_settings
+else:
+    import cloud_settings
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
@@ -28,7 +33,8 @@ def init_db():
         db.execute("""CREATE TABLE IF NOT EXISTS messages (
           id INTEGER PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
           content TEXT NOT NULL, created_at TEXT NOT NULL)""")
-        db.execute("PRAGMA user_version=1")
+        cloud_settings.init(db)
+        db.execute("PRAGMA user_version=2")
 
 class Handler(BaseHTTPRequestHandler):
     def local(self):
@@ -55,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect()) as db:
                 db.execute("SELECT 1").fetchone()
             return self.json(200, {"status": "ok", "version": VERSION, "database": "sqlite"})
+        if path == "/api/settings/cloud":
+            return self.json(200, cloud_settings.get(connect))
         if path == "/api/messages":
             with closing(connect()) as db:
                 rows = db.execute("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT 200) ORDER BY id").fetchall()
@@ -73,7 +81,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
             return self.json(403, {"error": "Invalid origin"})
-        if urlsplit(self.path).path != "/api/messages":
+        path = urlsplit(self.path).path
+        if path != "/api/messages" and path not in {"/api/settings/cloud/" + x for x in ("key", "refresh", "selection", "clear")}:
             return self.json(404, {"error": "Not found"})
         if self.headers.get_content_type() != "application/json":
             return self.json(415, {"error": "Expected JSON"})
@@ -82,6 +91,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 return self.json(413, {"error": "Invalid body size"})
             payload = json.loads(self.rfile.read(size))
+            if path.startswith("/api/settings/cloud/"):
+                try:
+                    return self.json(200, cloud_settings.action(connect, path.rsplit("/", 1)[-1], payload))
+                except cloud_settings.SettingsError as exc:
+                    return self.json(exc.status, {"error": str(exc)})
             content = payload.get("content") if isinstance(payload, dict) else None
             if not isinstance(content, str) or not 1 <= len(content.strip()) <= 10000:
                 return self.json(400, {"error": "Message must contain 1–10000 characters"})
