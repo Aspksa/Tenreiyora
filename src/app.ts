@@ -100,7 +100,6 @@ form.addEventListener("submit",async event=>{
   if(!ready||sending||reading||(!field.value.trim()&&!attachments.length))return;
   const content=field.value.trim();
   const local=!attachments.length&&/^\/(help|time|count)( |$)/.test(content);
-  if(!local&&!confirm("Отправить сообщение, вложения и часть истории в Cloud.ru? Запрос может быть платным."))return;
   sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent=local?"Выполнение скилла…":"Подключение к Cloud.ru…";
   let article:HTMLElement|null=null, text="", accepted=false, finished=false;
   try{
