@@ -3,7 +3,8 @@ import DOMPurify from "dompurify";
 import renderMathInElement from "katex/contrib/auto-render";
 import "katex/dist/katex.min.css";
 
-type Message = { id: number; role: "user" | "assistant"; content: string; created_at: string };
+type Message = { id: number; role: "user" | "assistant"; content: string; created_at: string; status?: "complete"|"streaming"|"interrupted"; reply_to?: number }; 
+type MessagePage = {messages:Message[];has_more:boolean};
 type Health = { status: string; version: string; database: string };
 type Attachment = {name:string;text:string};
 const el = <T extends HTMLElement>(id: string): T => {
@@ -46,16 +47,53 @@ function renderMarkdown(target:HTMLElement, text:string):void {
   renderMathInElement(target,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\[",right:"\\]",display:true},{left:"\\(",right:"\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false,trust:false});
 }
 function bottom(force=false):void{if(force||log.scrollHeight-log.scrollTop-log.clientHeight<140)log.scrollTop=log.scrollHeight;}
-function append(message:Message,streaming=false):HTMLElement{
+function append(message:Message,streaming=false,prepend=false):HTMLElement{
   const article=document.createElement("article");
   article.className="message "+message.role+(streaming?" streaming":"");
+  article.dataset.id=String(message.id);
   const title=document.createElement("small");
   title.textContent=message.role==="user"?"Вы":"Tenreiyora";
   const content=document.createElement("div");content.className="message-content";
   if(message.role==="assistant"&&!streaming)renderMarkdown(content,message.content);
   else content.textContent=message.content;
-  article.append(title,content);log.append(article);bottom(true);return article;
+  article.append(title,content);if(prepend)log.prepend(article);else log.append(article);
+  applyReplyState(article,message,streaming);if(!prepend)bottom(true);return article;
 }
+let oldest=0, loadingOlder=false;
+const older=el<HTMLButtonElement>("older");
+function applyReplyState(article:HTMLElement,message:Message,live=false):void{
+  article.querySelector(".reply-state")?.remove();
+  article.classList.toggle("streaming",live);
+  if(message.role!=="assistant"||live||!message.status||message.status==="complete")return;
+  const line=document.createElement("div");line.className="reply-state";
+  const label=document.createElement("span");label.textContent=message.status==="interrupted"?"Ответ прерван":"Ответ ещё формируется";line.append(label);
+  if(message.status==="interrupted"&&message.reply_to){
+    const resume=document.createElement("button");resume.type="button";resume.className="resume-btn";resume.textContent=message.content?"Продолжить":"Повторить";
+    resume.title="Отправить новый запрос в Cloud.ru; может тарифицироваться";
+    resume.onclick=()=>{if(!sending&&!reading&&article===log.lastElementChild)void sendChat({id:message.id,consent:true},article);};
+    line.append(resume);
+  }
+  article.append(line);syncResume();
+}
+function syncResume():void{
+  log.querySelectorAll<HTMLButtonElement>(".resume-btn").forEach(b=>{b.hidden=b.closest("article")!==log.lastElementChild;b.disabled=sending||reading;});
+}
+function insertPage(page:MessagePage,prepend=false):void{
+  const priorHeight=log.scrollHeight,priorTop=log.scrollTop;
+  const list=prepend?[...page.messages].reverse():page.messages;
+  for(const message of list)append(message,false,prepend);
+  if(page.messages.length)oldest=page.messages[0].id;
+  older.hidden=!page.has_more;
+  if(prepend)log.scrollTop=priorTop+log.scrollHeight-priorHeight;else bottom(true);
+  syncResume();
+}
+older.onclick=async()=>{
+  if(loadingOlder||!oldest)return;
+  loadingOlder=true;older.disabled=true;
+  try{insertPage(await api<MessagePage>("/api/messages?limit=40&before="+oldest),true);}
+  catch{error.textContent="Не удалось загрузить предыдущие сообщения.";}
+  finally{loadingOlder=false;older.disabled=false;}
+};
 function renderFiles():void{
   const host=el("attachments");host.replaceChildren();
   attachments.forEach((file,i)=>{
@@ -66,7 +104,7 @@ function renderFiles():void{
     chip.append(text,remove);host.append(chip);
   });
 }
-function sync():void{button.disabled=!ready||sending||reading;attachButton.disabled=sending||reading;skillButton.disabled=sending;field.readOnly=sending;renderFiles();}
+function sync():void{button.disabled=!ready||sending||reading;attachButton.disabled=sending||reading;skillButton.disabled=sending;field.readOnly=sending;renderFiles();syncResume();}
 attachButton.onclick=()=>inputFiles.click();
 inputFiles.onchange=async()=>{
   if(reading||sending)return;
@@ -91,46 +129,82 @@ async function initialize():Promise<void>{
   try{
     const health=await api<Health>("/api/health");
     el("health").textContent="SQLite · "+health.status+" · v"+health.version;
-    (await api<Message[]>("/api/messages")).forEach(m=>append(m));
+    insertPage(await api<MessagePage>("/api/messages?limit=40"));
+    if(log.lastElementChild?.querySelector(".reply-state")?.textContent==="Ответ ещё формируется")void reconcilePending();
     ready=true;sync();
   }catch{el("health").textContent="Ядро недоступно";error.textContent="Не удалось загрузить историю.";}
 }
-form.addEventListener("submit",async event=>{
+form.addEventListener("submit",event=>{
   event.preventDefault();
   if(!ready||sending||reading||(!field.value.trim()&&!attachments.length))return;
-  const content=field.value.trim();
-  const local=!attachments.length&&/^\/(help|time|count)( |$)/.test(content);
-  sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent=local?"Выполнение скилла…":"Подключение к Cloud.ru…";
-  let article:HTMLElement|null=null, text="", accepted=false, finished=false;
+  void sendChat({content:field.value.trim(),attachments,consent:true});
+});
+async function reconcilePending():Promise<void>{
+  for(let i=0;i<60&&!sending;i++){
+    await new Promise(resolve=>setTimeout(resolve,2000));
+    if(sending)return;
+    try{
+      const page=await api<MessagePage>("/api/messages?limit=1");
+      const message=page.messages[0],last=log.lastElementChild as HTMLElement|null;
+      if(!message||!last||last.dataset.id!==String(message.id))return;
+      if(message.status==="streaming")continue;
+      last.remove();append(message);syncResume();return;
+    }catch{return;}
+  }
+}
+async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
+  if(sending||reading)return;
+  sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent="Обработка…";
+  let article:HTMLElement|null=existing||null, text="", accepted=!!existing, finished=false, source="";
+  let current:Message|null=null,frame=0;
+  function paint():void{
+    if(frame){cancelAnimationFrame(frame);frame=0;}
+    if(!article)return;
+    const near=log.scrollHeight-log.scrollTop-log.clientHeight<140;
+    article.querySelector<HTMLElement>(".message-content")!.textContent=text;
+    if(near)bottom(true);
+  }
   try{
-    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content,attachments,consent:!local})});
+    const response=await fetch(existing?"/api/chat/resume":"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     if(!response.ok){const data=await response.json();throw new Error(data.error||"HTTP "+response.status);}
     if(!response.body)throw new Error("Поток недоступен.");
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="";
     function eventLine(line:string):void{
       if(!line.trim())return;
       const event=JSON.parse(line);
-      if(event.type==="user"){append(event.message);accepted=true;field.value="";attachments.length=0;renderFiles();activity.textContent="Генерация…";}
+      if(event.type==="user"){append(event.message);accepted=true;field.value="";attachments.length=0;renderFiles();}
+      if(event.type==="start"){
+        source=event.source;current=event.message as Message;text=current.content;
+        if(!article)article=append(current,true);
+        else{article.dataset.id=String(current.id);applyReplyState(article,current,true);paint();}
+        activity.textContent=source==="local"?"Локальный скилл…":"Генерация…";
+        if(source==="cloud")setConnection("checking");
+      }
       if(event.type==="delta"){
-        if(!article)article=append({id:0,role:"assistant",content:"",created_at:""},true);
-        const near=log.scrollHeight-log.scrollTop-log.clientHeight<140;
-        text+=event.text;article.querySelector<HTMLElement>(".message-content")!.textContent=text;if(near)bottom(true);
+        text+=event.text;
+        if(source==="cloud")setConnection("online");
+        if(!frame)frame=requestAnimationFrame(paint);
       }
-      if(event.type==="done"){
-        if(!article)article=append(event.message);
-        else{renderMarkdown(article.querySelector<HTMLElement>(".message-content")!,event.message.content);article.classList.remove("streaming");}
-        finished=true;bottom();
+      if(event.type==="done"||event.type==="interrupted"){
+        current=event.message as Message;text=current.content;paint();
+        if(!article)article=append(current);
+        else{renderMarkdown(article.querySelector<HTMLElement>(".message-content")!,current.content);applyReplyState(article,current);}
+        finished=event.type==="done";bottom();
       }
-      if(event.type==="error")throw new Error(event.error||"Генерация прервана.");
+      if(event.type==="error"){if(event.source==="cloud")setConnection("error",event.error);throw new Error(event.error||"Генерация прервана.");}
     }
     try{
       while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let i:number;while((i=buffer.indexOf("\n"))>=0){eventLine(buffer.slice(0,i));buffer=buffer.slice(i+1);}}
       buffer+=decoder.decode();if(buffer.trim())eventLine(buffer);
     }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
     if(!finished)throw new Error("Поток завершился без подтверждения.");
-  }catch(e){error.textContent=(e instanceof Error?e.message:"Ошибка запроса")+(accepted?" Сообщение сохранено.":"");if(article)article.classList.remove("streaming");}
-  finally{sending=false;activity.hidden=true;sync();field.focus();}
-});
+  }catch(e){
+    error.textContent=(e instanceof Error?e.message:"Ошибка запроса")+(accepted?" Сообщение сохранено.":"");
+    if(source==="cloud")setConnection("error",error.textContent);
+    if(frame)paint();
+    if(article&&current&&article.classList.contains("streaming"))applyReplyState(article,{...current,content:text,status:"interrupted"});
+  }finally{if(frame)cancelAnimationFrame(frame);sending=false;activity.hidden=true;sync();renderCloud();field.focus();}
+}
 type CloudState = {has_key:boolean; models:string[]; model:string};
 const win = el<HTMLElement>("settings-window");
 const gear = el<HTMLButtonElement>("settings-open");
@@ -148,6 +222,16 @@ const modelSelect = el<HTMLSelectElement>("cloud-model");
 let cloud:CloudState = {has_key:false,models:[],model:""};
 let busy = false;
 let expanded = false;
+let connection:"unknown"|"checking"|"online"|"error"|"offline"="unknown";
+const indicator=el<HTMLButtonElement>("cloud-indicator");
+function setConnection(state:typeof connection, detail=""):void{
+  connection=state;indicator.dataset.state=state;
+  const labels={unknown:"Не проверено",checking:"Проверка…",online:"Cloud.ru доступен",error:"Ошибка Cloud.ru",offline:"Не подключено"};
+  el("cloud-indicator-text").textContent=labels[state];
+  indicator.title=(detail||labels[state])+" · нажмите для проверки";
+  indicator.disabled=state==="checking"||busy||sending;
+}
+indicator.onclick=()=>{if(cloud.has_key)void perform("refresh",{},"Список моделей обновлён.");else openSettings();};
 type Rect = {x:number;y:number;w:number;h:number};
 let restore:Rect|null = null;
 modelSelect.addEventListener("change",()=>{void perform("selection",{model:modelSelect.value},"Общая модель сохранена.");});
@@ -156,6 +240,8 @@ function report(message:string,isError=false):void {
 }
 function renderCloud():void {
   win.setAttribute("aria-busy",String(busy));
+  if(!cloud.has_key&&connection!=="checking")setConnection("offline");
+  indicator.disabled=busy||sending||connection==="checking";
   el("chat-model").textContent=cloud.model||"Модель не выбрана";
   const state=el("cloud-state"); state.textContent=cloud.has_key?"Ключ сохранён":"Не подключено"; state.dataset.ok=String(cloud.has_key);
   keyInput.placeholder=cloud.has_key?"Ключ сохранён · введите новый для замены":"Введите API-ключ";
@@ -173,12 +259,14 @@ async function cloudRequest(action?:string,payload:object={}):Promise<CloudState
 }
 async function perform(action:string,payload:object,message:string):Promise<void> {
   if(busy)return;
-  busy=true; renderCloud(); report(action==="key"||action==="refresh"?"Загрузка моделей Cloud.ru…":"Сохранение…");
+  busy=true; if(action==="key"||action==="refresh")setConnection("checking"); renderCloud(); report(action==="key"||action==="refresh"?"Загрузка моделей Cloud.ru…":"Сохранение…");
   try {
     cloud=await cloudRequest(action,payload);
+    if(action==="key"||action==="refresh")setConnection("online");
+    if(action==="clear")setConnection("offline");
     if(action==="key"||action==="clear"){keyInput.value="";keyInput.type="password";reveal.setAttribute("aria-pressed","false");}
     report(message);
-  } catch(e) {report(e instanceof Error?e.message:"Ошибка подключения",true);}
+  } catch(e) {if(action==="key"||action==="refresh")setConnection("error",e instanceof Error?e.message:"Ошибка подключения");report(e instanceof Error?e.message:"Ошибка подключения",true);}
   finally{busy=false;renderCloud();}
 }
 async function loadCloud():Promise<void>{
@@ -246,4 +334,4 @@ grip.addEventListener("keydown",event=>{
 window.addEventListener("resize",()=>{if(!win.hidden)position(expanded?{x:8,y:8,w:innerWidth-16,h:innerHeight-16}:rect());});
 renderCloud();
 void initialize();
-void cloudRequest().then(state=>{if(!busy){cloud=state;renderCloud();}}).catch(()=>{});
+void cloudRequest().then(state=>{if(!busy){cloud=state;renderCloud();if(cloud.has_key)void perform("refresh",{},"Список моделей обновлён.");}}).catch(()=>setConnection("error","Локальный сервер недоступен"));

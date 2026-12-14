@@ -1,6 +1,7 @@
 """Bounded streaming chat and explicitly invoked local skills."""
 import base64
 import json
+import re
 import threading
 from contextlib import closing
 from datetime import datetime
@@ -43,7 +44,17 @@ def normalize(payload):
     return "\n".join(parts).strip()
 
 def local_skill(content):
-    command, _, arg = content.strip().partition(" ")
+    text = content.strip()
+    command, _, arg = text.partition(" ")
+    normalized = text.casefold().rstrip("?! .")
+    if normalized in {"который час", "сколько времени", "сколько сейчас времени", "какое сейчас время", "покажи время", "текущее время", "what time is it"}:
+        command = "/time"
+    elif normalized in {"какие есть скиллы", "список скиллов", "покажи скиллы", "какие скиллы доступны"}:
+        command = "/help"
+    else:
+        match = re.fullmatch(r"(?:посчитай|подсчитай) (?:слова|слова и символы|количество слов)(?: в тексте)?\s*:\s*([\s\S]+)", text, re.IGNORECASE)
+        if match:
+            command, arg = "/count", match.group(1)
     if command not in SKILLS:
         return None
     if command == "/help":
@@ -65,7 +76,7 @@ def context(connect, current):
     budget = 24000
     result = []
     with closing(connect()) as db:
-        rows = db.execute("SELECT role,content FROM messages ORDER BY id DESC LIMIT 20").fetchall()
+        rows = db.execute("SELECT role,content FROM messages WHERE status='complete' ORDER BY id DESC LIMIT 20").fetchall()
     for row in rows:
         if len(row["content"]) > budget:
             break
@@ -114,3 +125,25 @@ def stream(model, key, messages):
         raise cloud_settings.SettingsError("Cloud.ru: HTTP "+str(exc.code),502) from None
     except (URLError, OSError, ValueError, TypeError, AttributeError):
         raise cloud_settings.SettingsError("Ошибка связи или формата ответа Cloud.ru.",502) from None
+
+def resume_context(connect, user_id, partial):
+    budget = 24000
+    result = []
+    with closing(connect()) as db:
+        user = db.execute("SELECT content FROM messages WHERE id=? AND role='user'", (user_id,)).fetchone()
+        if user is None:
+            raise cloud_settings.SettingsError("Исходное сообщение не найдено.", 409)
+        rows = db.execute("SELECT role,content FROM messages WHERE id<? AND status='complete' ORDER BY id DESC LIMIT 20", (user_id,)).fetchall()
+    for row in rows:
+        if len(row["content"]) > budget:
+            break
+        result.append({"role":row["role"],"content":row["content"]})
+        budget -= len(row["content"])
+    result.reverse()
+    while result and result[0]["role"] == "assistant":
+        result.pop(0)
+    result.append({"role":"user","content":user["content"]})
+    if partial:
+        result.extend([{"role":"assistant","content":partial},
+                       {"role":"user","content":"Продолжи предыдущий незавершённый ответ с места остановки. Не повторяй уже написанное."}])
+    return result
