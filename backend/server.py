@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)

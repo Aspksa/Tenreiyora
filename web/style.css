@@ -1,13 +1,13 @@
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#070a15;color:#e8edff;--muted:#9ba9c8;--line:#28344c}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 80% 45%,#152344 0%,#070a15 65%)}
-header{display:flex;justify-content:space-between;align-items:center;padding:1.1rem 2rem;border-bottom:1px solid var(--line);gap:1rem}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:radial-gradient(ellipse at 80% 45%,#152344 0%,#070a15 65%)}
+header{flex:none;display:flex;justify-content:space-between;align-items:center;padding:1.1rem 2rem;border-bottom:1px solid var(--line);gap:1rem}
 .brand{letter-spacing:.25em;color:#e7cd91;font-weight:650}#health,.muted{color:var(--muted);font-size:.875rem}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:calc(100vh - 65px);padding:clamp(1rem,3vw,3rem);gap:2rem}
-.chat,.universe{min-width:0;display:flex;flex-direction:column}h1,h2{font-size:1.25rem;font-weight:600;margin:0}
-#messages{flex:1;min-height:14rem;max-height:65vh;overflow:auto;padding:1rem 0}.message{margin:0 0 1.2rem;padding:.7rem 0;border-bottom:1px solid var(--line)}.message small{color:var(--muted)}.message p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1;min-height:0;height:0;padding:clamp(1rem,3vw,3rem);gap:2rem}
+.workspace{min-width:0}.chat{min-width:0;min-height:0;display:flex;flex-direction:column}h1,h2{font-size:1.25rem;font-weight:600;margin:0}
+#messages{flex:1;min-height:0;overflow:auto;padding:1rem 0}.message{margin:0 0 1.2rem;padding:.7rem 0;border-bottom:1px solid var(--line)}.message small{color:var(--muted)}.message p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 form{display:flex;gap:.7rem;align-items:flex-end}textarea{flex:1;min-width:0;min-height:4rem;padding:.9rem;resize:vertical;border:1px solid var(--line);border-radius:12px;background:#0d1426;color:inherit;font:inherit}button{border:1px solid #7289b6;border-radius:10px;background:#1a3055;color:inherit;padding:.9rem;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}
-#atlas{width:100%;height:auto;max-height:75vh;margin:auto;overflow:visible}.orbit,.link{fill:none;stroke:#506589;stroke-width:1;opacity:.5}.core{stroke:#d9bd80;stroke-width:1.5}.sphere{fill:#152341;stroke:#91a9dc;stroke-width:1.5}.node-label{text-anchor:middle;fill:#e9efff;font-size:13px;font-weight:600}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#error{color:#f4b4af;min-height:1em}
-@media(max-width:800px){main{grid-template-columns:1fr}header{padding:1rem}#messages{max-height:50vh}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#error{color:#f4b4af;min-height:1em}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr);gap:0}.workspace{display:none}header{padding:1rem}}
 
 .top-actions,.window-actions,.settings-actions,.key-row,.provider,.model-heading{display:flex;align-items:center;gap:.65rem}
 .icon-btn{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;padding:0;border:1px solid #354768;background:#111b30;color:#dce7ff;border-radius:10px;font-size:1.35rem}
@@ -25,3 +25,5 @@ form{display:flex;gap:.7rem;align-items:flex-end}textarea{flex:1;min-width:0;min
 #cloud-notice{min-height:1.4em;font-size:.88rem;color:#a6c8ef;overflow-wrap:anywhere}#cloud-notice[data-error="true"]{color:#ffb1ad}
 .resize-grip{position:absolute;bottom:0;right:0;width:24px;height:24px;padding:0;border:0;border-radius:0;background:linear-gradient(135deg,transparent 55%,#8496ba 57%,#8496ba 61%,transparent 63%,transparent 73%,#8496ba 75%,#8496ba 79%,transparent 81%);cursor:nwse-resize;touch-action:none}
 @media(max-width:480px){.brand{letter-spacing:.1em;font-size:.8rem}.top-actions{gap:.4rem}#health{font-size:.7rem}.settings-body{padding:14px}.model-field{grid-template-columns:1fr;gap:4px}}
+
+body{height:100vh;height:100dvh}#composer{flex:none}#error{flex:none;margin:.5rem 0 0}.chat h1,.chat>.muted{flex:none}

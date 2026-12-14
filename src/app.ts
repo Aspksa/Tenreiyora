@@ -51,22 +51,6 @@ form.addEventListener("submit", async event => {
     error.textContent = "Сообщение не удалось сохранить.";
   } finally { button.disabled = false; }
 });
-const svg = document.getElementById("atlas")!;
-const ns = "http://www.w3.org/2000/svg";
-["Агенты","Скиллы","Душа","Память","ВКонтакте","Модели"].forEach((label,i,all) => {
-  const angle = -Math.PI / 2 + i * Math.PI * 2 / all.length;
-  const x = 320 + 220 * Math.cos(angle), y = 320 + 220 * Math.sin(angle);
-  const group = document.createElementNS(ns,"g");
-  const line = document.createElementNS(ns,"line");
-  for (const [k,v] of Object.entries({x1:320,y1:320,x2:x,y2:y})) line.setAttribute(k,String(v));
-  line.setAttribute("class","link");
-  svg.insertBefore(line,svg.querySelector(".core"));
-  const circle = document.createElementNS(ns,"circle");
-  circle.setAttribute("cx",String(x)); circle.setAttribute("cy",String(y)); circle.setAttribute("r","49"); circle.setAttribute("class","sphere");
-  const text = document.createElementNS(ns,"text");
-  text.setAttribute("x",String(x)); text.setAttribute("y",String(y+4)); text.setAttribute("class","node-label"); text.textContent = label;
-  group.append(circle,text); svg.append(group);
-});
 void initialize();
 
 type CloudState = {has_key:boolean; models:string[]; model:string};
