@@ -10,15 +10,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import cloud_settings
+    from . import cloud_settings, chat
 else:
-    import cloud_settings
+    import cloud_settings, chat
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.2.4"
+VERSION = "0.3.0"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
@@ -69,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, [dict(row) for row in rows])
         static = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                  "/app.css": ("app.css", "text/css; charset=utf-8"),
                   "/style.css": ("style.css", "text/css; charset=utf-8")}
         if path not in static:
             return self.json(404, {"error": "Not found"})
@@ -82,15 +83,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
             return self.json(403, {"error": "Invalid origin"})
         path = urlsplit(self.path).path
-        if path != "/api/messages" and path not in {"/api/settings/cloud/" + x for x in ("key", "refresh", "selection", "clear")}:
+        if path not in ("/api/messages", "/api/chat") and path not in {"/api/settings/cloud/" + x for x in ("key", "refresh", "selection", "clear")}:
             return self.json(404, {"error": "Not found"})
         if self.headers.get_content_type() != "application/json":
             return self.json(415, {"error": "Expected JSON"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 65536:
+            if not 0 < size <= (350000 if path == "/api/chat" else 65536):
                 return self.json(413, {"error": "Invalid body size"})
             payload = json.loads(self.rfile.read(size))
+            if path == "/api/chat":
+                return self.chat_request(payload)
             if path.startswith("/api/settings/cloud/"):
                 try:
                     return self.json(200, cloud_settings.action(connect, path.rsplit("/", 1)[-1], payload))
@@ -106,6 +109,68 @@ class Handler(BaseHTTPRequestHandler):
                                 ("user", content.strip(), datetime.now(timezone.utc).isoformat()))
             row = db.execute("SELECT * FROM messages WHERE id=?", (cursor.lastrowid,)).fetchone()
         return self.json(201, dict(row))
+
+    def store_message(self, role, content):
+        with closing(connect()) as db, db:
+            cursor = db.execute("INSERT INTO messages(role,content,created_at) VALUES (?,?,?)",
+                                (role, content, datetime.now(timezone.utc).isoformat()))
+            return dict(db.execute("SELECT * FROM messages WHERE id=?", (cursor.lastrowid,)).fetchone())
+
+    def chat_request(self, payload):
+        if not chat.LOCK.acquire(blocking=False):
+            return self.json(409, {"error":"Другой запрос уже выполняется."})
+        try:
+            try:
+                content = chat.normalize(payload)
+                local = chat.local_skill(content) if not payload.get("attachments") else None
+                if local is None:
+                    if payload.get("consent") is not True:
+                        raise cloud_settings.SettingsError("Подтвердите отправку истории и текста в Cloud.ru.")
+                    model,key = chat.credentials(connect)
+                    messages = chat.context(connect,content)
+                user = self.store_message("user",content)
+            except cloud_settings.SettingsError as exc:
+                return self.json(exc.status,{"error":str(exc)})
+            self.send_response(200)
+            self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Connection","close")
+            self.end_headers()
+            self.close_connection = True
+            def emit(event):
+                self.wfile.write((json.dumps(event,ensure_ascii=False)+"\n").encode())
+                self.wfile.flush()
+            answer = ""
+            try:
+                emit({"type":"user","message":user})
+                source = iter([local]) if local is not None else chat.stream(model,key,messages)
+                try:
+                    for part in source:
+                        answer += part
+                        emit({"type":"delta","text":part})
+                finally:
+                    if hasattr(source,"close"):
+                        source.close()
+                if not answer:
+                    raise cloud_settings.SettingsError("Модель не вернула текст.",502)
+            except (BrokenPipeError,ConnectionResetError):
+                if answer:
+                    self.store_message("assistant",answer+"\n\n[Ответ прерван]")
+                return
+            except cloud_settings.SettingsError as exc:
+                if answer:
+                    answer += "\n\n[Ответ прерван]"
+                    saved = self.store_message("assistant",answer)
+                    emit({"type":"done","message":saved})
+                emit({"type":"error","error":str(exc)})
+                return
+            saved = self.store_message("assistant",answer)
+            emit({"type":"done","message":saved})
+        except (BrokenPipeError,ConnectionResetError):
+            return
+        finally:
+            chat.LOCK.release()
 
 def main():
     init_db()

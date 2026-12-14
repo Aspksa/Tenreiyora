@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tenreiyora</title>
+  <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -12,10 +13,21 @@
   <main>
     <div class="workspace" aria-hidden="true"></div>
     <section class="chat" aria-label="Чат">
-      <h1>Диалог</h1>
-      <p class="muted">Локальная история · модель ещё не подключена</p>
+      <div class="chat-heading"><h1>Диалог</h1><span id="chat-model" class="muted">Модель не выбрана</span></div>
       <div id="messages" role="log" aria-live="polite"></div>
-      <form id="composer"><label for="message" class="sr">Сообщение</label><textarea id="message" maxlength="10000" required placeholder="Написать сообщение…"></textarea><button type="submit">Отправить</button></form>
+      <div id="chat-activity" role="status" hidden></div>
+      <div id="attachments" class="attachments"></div>
+      <form id="composer"><label for="message" class="sr">Сообщение</label>
+        <textarea id="message" maxlength="10000" placeholder="Написать сообщение…"></textarea>
+        <div class="composer-actions">
+          <input type="file" id="file-input" multiple hidden accept=".txt,.md,.csv,.json,.log,.py,.ts,.js,.css,.html,.xml,.yaml,.yml">
+          <button type="button" class="chat-icon" id="attach" aria-label="Добавить текстовые файлы" title="Добавить текстовые файлы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button type="button" class="chat-icon" id="skill-menu" aria-label="Скиллы" title="Локальные скиллы" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7z"/></svg></button>
+          <div id="skill-list" hidden class="skill-list"><button type="button" data-command="/help">/help — список</button><button type="button" data-command="/time">/time — время</button><button type="button" data-command="/count "> /count — подсчёт текста</button></div>
+          <span class="composer-hint">Enter — отправить</span>
+          <button type="submit" id="send" class="send-btn" aria-label="Отправить" title="Отправить"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+        </div>
+      </form>
       <p id="error" role="status"></p>
     </section>
   </main>
@@ -43,7 +55,7 @@
       </section>
       <p id="cloud-notice" role="status" aria-live="polite"></p>
     </div>
-    <div class="settings-footer"><span class="footer-dot"></span><span>Локальная конфигурация</span><span class="footer-detail">Генерация пока не подключена</span></div>
+    <div class="settings-footer"><span class="footer-dot"></span><span>Локальная конфигурация</span><span class="footer-detail">Cloud.ru · потоковый чат</span></div>
     <button id="settings-resize" type="button" class="resize-grip" title="Изменить размер (или стрелки клавиатуры)" aria-label="Изменить размер окна"></button>
   </section>
 </body>

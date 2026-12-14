@@ -1,5 +1,11 @@
+import { marked } from "marked";
+import DOMPurify from "dompurify";
+import renderMathInElement from "katex/contrib/auto-render";
+import "katex/dist/katex.min.css";
+
 type Message = { id: number; role: "user" | "assistant"; content: string; created_at: string };
 type Health = { status: string; version: string; database: string };
+type Attachment = {name:string;text:string};
 const el = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
   if (!node) throw new Error("Missing element: " + id);
@@ -9,50 +15,123 @@ const log = el<HTMLDivElement>("messages");
 const form = el<HTMLFormElement>("composer");
 const field = el<HTMLTextAreaElement>("message");
 const error = el<HTMLParagraphElement>("error");
-const button = form.querySelector("button")!;
-async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, options);
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  return response.json() as Promise<T>;
+const button = el<HTMLButtonElement>("send");
+const attachButton = el<HTMLButtonElement>("attach");
+const inputFiles = el<HTMLInputElement>("file-input");
+const activity = el("chat-activity");
+const skills = el("skill-list");
+const skillButton = el<HTMLButtonElement>("skill-menu");
+const attachments:Attachment[] = [];
+let sending = false;
+let ready = false;
+let reading = false;
+async function api<T>(path:string):Promise<T>{
+  const r=await fetch(path);
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  return r.json() as Promise<T>;
 }
-function append(message: Message): void {
-  const article = document.createElement("article");
-  article.className = "message " + message.role;
-  const title = document.createElement("small");
-  title.textContent = (message.role === "user" ? "Вы" : "ИИ") + " · " + new Date(message.created_at).toLocaleString("ru-RU");
-  const content = document.createElement("p");
-  content.textContent = message.content;
-  article.append(title, content);
-  log.append(article);
-  log.scrollTop = log.scrollHeight;
+function renderMarkdown(target:HTMLElement, text:string):void {
+  // Extract math before Markdown so backslashes and underscores survive.
+  const math:string[]=[];
+  const prefix="TENREIYORAMATH"+Math.random().toString(36).slice(2)+"X";
+  const protectedText=text.replace(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)|(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/g,(match,code,formula)=>{
+    if(code)return match;
+    const i=math.push(formula)-1;return prefix+i+"END";
+  });
+  const html=marked.parse(protectedText,{async:false,gfm:true}) as string;
+  target.innerHTML=DOMPurify.sanitize(html,{FORBID_TAGS:["img","svg","math","iframe","form","input","button","style"],FORBID_ATTR:["style","target"]});
+  const walker=document.createTreeWalker(target,NodeFilter.SHOW_TEXT);
+  let node:Node|null;const token=new RegExp(prefix+"(\\d+)END","g");
+  while((node=walker.nextNode()))node.nodeValue=(node.nodeValue||"").replace(token,(_,i)=>math[Number(i)]||"");
+  renderMathInElement(target,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\[",right:"\\]",display:true},{left:"\\(",right:"\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false,trust:false});
 }
-async function initialize(): Promise<void> {
-  button.disabled = true;
-  try {
-    const health = await api<Health>("/api/health");
-    el("health").textContent = "SQLite · " + health.status + " · v" + health.version;
-    (await api<Message[]>("/api/messages")).forEach(append);
-    button.disabled = false;
-  } catch {
-    el("health").textContent = "Ядро недоступно";
-    error.textContent = "Не удалось загрузить историю. Обновите страницу.";
-  }
+function bottom(force=false):void{if(force||log.scrollHeight-log.scrollTop-log.clientHeight<140)log.scrollTop=log.scrollHeight;}
+function append(message:Message,streaming=false):HTMLElement{
+  const article=document.createElement("article");
+  article.className="message "+message.role+(streaming?" streaming":"");
+  const title=document.createElement("small");
+  title.textContent=message.role==="user"?"Вы":"Tenreiyora";
+  const content=document.createElement("div");content.className="message-content";
+  if(message.role==="assistant"&&!streaming)renderMarkdown(content,message.content);
+  else content.textContent=message.content;
+  article.append(title,content);log.append(article);bottom(true);return article;
 }
-form.addEventListener("submit", async event => {
+function renderFiles():void{
+  const host=el("attachments");host.replaceChildren();
+  attachments.forEach((file,i)=>{
+    const chip=document.createElement("span");chip.className="attachment";
+    const text=document.createElement("span");text.textContent=file.name;
+    const remove=document.createElement("button");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Удалить "+file.name);remove.disabled=sending||reading;
+    remove.onclick=()=>{attachments.splice(i,1);renderFiles();};
+    chip.append(text,remove);host.append(chip);
+  });
+}
+function sync():void{button.disabled=!ready||sending||reading;attachButton.disabled=sending||reading;skillButton.disabled=sending;field.readOnly=sending;renderFiles();}
+attachButton.onclick=()=>inputFiles.click();
+inputFiles.onchange=async()=>{
+  if(reading||sending)return;
+  reading=true;sync();error.textContent="";
+  try{
+    for(const file of Array.from(inputFiles.files||[])){
+      if(attachments.length>=3)throw new Error("До трёх файлов.");
+      if(!/\.(txt|md|csv|json|log|py|ts|js|css|html|xml|ya?ml)$/i.test(file.name)||file.size>96000)throw new Error("Только небольшие текстовые файлы.");
+      const text=await file.text();
+      if(text.includes("\u0000")||text.length+attachments.reduce((n,f)=>n+f.text.length,0)>24000)throw new Error("До 24 000 символов вложений суммарно.");
+      attachments.push({name:file.name,text});
+    }
+  }catch(e){error.textContent=e instanceof Error?e.message:"Не удалось прочитать файл.";}
+  finally{inputFiles.value="";reading=false;sync();}
+};
+function closeSkills():void{skills.hidden=true;skillButton.setAttribute("aria-expanded","false");}
+skillButton.onclick=()=>{skills.hidden=!skills.hidden;skillButton.setAttribute("aria-expanded",String(!skills.hidden));};
+skills.querySelectorAll<HTMLButtonElement>("button").forEach(b=>b.onclick=()=>{field.value=b.dataset.command||"";closeSkills();field.focus();});
+field.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.isComposing){event.preventDefault();form.requestSubmit();}});
+async function initialize():Promise<void>{
+  sync();
+  try{
+    const health=await api<Health>("/api/health");
+    el("health").textContent="SQLite · "+health.status+" · v"+health.version;
+    (await api<Message[]>("/api/messages")).forEach(m=>append(m));
+    ready=true;sync();
+  }catch{el("health").textContent="Ядро недоступно";error.textContent="Не удалось загрузить историю.";}
+}
+form.addEventListener("submit",async event=>{
   event.preventDefault();
-  if (button.disabled || !field.value.trim()) return;
-  button.disabled = true;
-  error.textContent = "";
-  try {
-    const message = await api<Message>("/api/messages", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({content:field.value})});
-    append(message);
-    field.value = "";
-  } catch {
-    error.textContent = "Сообщение не удалось сохранить.";
-  } finally { button.disabled = false; }
+  if(!ready||sending||reading||(!field.value.trim()&&!attachments.length))return;
+  const content=field.value.trim();
+  const local=!attachments.length&&/^\/(help|time|count)( |$)/.test(content);
+  if(!local&&!confirm("Отправить сообщение, вложения и часть истории в Cloud.ru? Запрос может быть платным."))return;
+  sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent=local?"Выполнение скилла…":"Подключение к Cloud.ru…";
+  let article:HTMLElement|null=null, text="", accepted=false, finished=false;
+  try{
+    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content,attachments,consent:!local})});
+    if(!response.ok){const data=await response.json();throw new Error(data.error||"HTTP "+response.status);}
+    if(!response.body)throw new Error("Поток недоступен.");
+    const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="";
+    function eventLine(line:string):void{
+      if(!line.trim())return;
+      const event=JSON.parse(line);
+      if(event.type==="user"){append(event.message);accepted=true;field.value="";attachments.length=0;renderFiles();activity.textContent="Генерация…";}
+      if(event.type==="delta"){
+        if(!article)article=append({id:0,role:"assistant",content:"",created_at:""},true);
+        const near=log.scrollHeight-log.scrollTop-log.clientHeight<140;
+        text+=event.text;article.querySelector<HTMLElement>(".message-content")!.textContent=text;if(near)bottom(true);
+      }
+      if(event.type==="done"){
+        if(!article)article=append(event.message);
+        else{renderMarkdown(article.querySelector<HTMLElement>(".message-content")!,event.message.content);article.classList.remove("streaming");}
+        finished=true;bottom();
+      }
+      if(event.type==="error")throw new Error(event.error||"Генерация прервана.");
+    }
+    try{
+      while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let i:number;while((i=buffer.indexOf("\n"))>=0){eventLine(buffer.slice(0,i));buffer=buffer.slice(i+1);}}
+      buffer+=decoder.decode();if(buffer.trim())eventLine(buffer);
+    }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+    if(!finished)throw new Error("Поток завершился без подтверждения.");
+  }catch(e){error.textContent=(e instanceof Error?e.message:"Ошибка запроса")+(accepted?" Сообщение сохранено.":"");if(article)article.classList.remove("streaming");}
+  finally{sending=false;activity.hidden=true;sync();field.focus();}
 });
-void initialize();
-
 type CloudState = {has_key:boolean; models:string[]; model:string};
 const win = el<HTMLElement>("settings-window");
 const gear = el<HTMLButtonElement>("settings-open");
@@ -78,6 +157,7 @@ function report(message:string,isError=false):void {
 }
 function renderCloud():void {
   win.setAttribute("aria-busy",String(busy));
+  el("chat-model").textContent=cloud.model||"Модель не выбрана";
   const state=el("cloud-state"); state.textContent=cloud.has_key?"Ключ сохранён":"Не подключено"; state.dataset.ok=String(cloud.has_key);
   keyInput.placeholder=cloud.has_key?"Ключ сохранён · введите новый для замены":"Введите API-ключ";
   el("model-count").textContent=cloud.models.length+" доступно";
@@ -166,3 +246,5 @@ grip.addEventListener("keydown",event=>{
 });
 window.addEventListener("resize",()=>{if(!win.hidden)position(expanded?{x:8,y:8,w:innerWidth-16,h:innerHeight-16}:rect());});
 renderCloud();
+void initialize();
+void cloudRequest().then(state=>{if(!busy){cloud=state;renderCloud();}}).catch(()=>{});

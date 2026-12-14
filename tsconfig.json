@@ -9,7 +9,9 @@
     "strict": true,
     "noEmitOnError": true,
     "rootDir": "src",
-    "outDir": "web"
+    "outDir": "web",
+    "moduleResolution": "Bundler",
+    "skipLibCheck": true
   },
   "include": [
     "src/**/*.ts"
