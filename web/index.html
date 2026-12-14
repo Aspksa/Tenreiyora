@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tenreiyora</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><span class="brand">TENREIYORA</span><span id="health" role="status">Подключение…</span></header>
+  <main>
+    <section class="chat" aria-label="Чат">
+      <h1>Диалог</h1>
+      <p class="muted">Локальная история · модель ещё не подключена</p>
+      <div id="messages" role="log" aria-live="polite"></div>
+      <form id="composer"><label for="message" class="sr">Сообщение</label><textarea id="message" maxlength="10000" required placeholder="Написать сообщение…"></textarea><button type="submit">Отправить</button></form>
+      <p id="error" role="status"></p>
+    </section>
+    <section class="universe" aria-label="Модули">
+      <h2>Ядро</h2>
+      <svg id="atlas" viewBox="0 0 640 640" role="img" aria-label="Карта модулей Tenreiyora">
+        <defs><radialGradient id="glow"><stop stop-color="#7c9efa" stop-opacity=".55"/><stop offset="1" stop-color="#22304f" stop-opacity=".1"/></radialGradient></defs>
+        <circle cx="320" cy="320" r="220" class="orbit"/><circle cx="320" cy="320" r="150" class="orbit"/>
+        <circle cx="320" cy="320" r="76" fill="url(#glow)" class="core"/>
+        <text x="320" y="325" class="node-label">CORE</text>
+      </svg>
+      <p class="muted">Сферы — карта будущих модулей, не запущенные агенты.</p>
+    </section>
+  </main>
+</body>
+</html>
