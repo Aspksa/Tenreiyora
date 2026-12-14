@@ -45,8 +45,47 @@ function renderMarkdown(target:HTMLElement, text:string):void {
   while((node=walker.nextNode()))node.nodeValue=(node.nodeValue||"").replace(token,(_,i)=>math[Number(i)]||"");
   renderMathInElement(target,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\[",right:"\\]",display:true},{left:"\\(",right:"\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false,trust:false});
 }
-function bottom(force=false):void{if(force||log.scrollHeight-log.scrollTop-log.clientHeight<140)log.scrollTop=log.scrollHeight;}
-function append(message:Message,streaming=false,prepend=false):HTMLElement{
+// Follow the end only while the reader is at the bottom.
+let following=true;
+let scrollTimer:number|undefined;
+let wheelTarget=0, wheelAt=0;
+const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
+function nearEnd():boolean{return log.scrollHeight-log.scrollTop-log.clientHeight<=48;}
+function bottom(force=false):void{
+  if(force){following=true;wheelAt=0;}
+  if(following)log.scrollTop=log.scrollHeight;
+}
+log.addEventListener("scroll",()=>{
+  following=nearEnd()&&!(performance.now()-wheelAt<300&&wheelTarget<log.scrollTop-1);
+  log.dataset.scrolling="true";
+  window.clearTimeout(scrollTimer);
+  scrollTimer=window.setTimeout(()=>{delete log.dataset.scrolling;},850);
+},{passive:true});
+log.addEventListener("pointerdown",()=>{wheelAt=0;},{passive:true});
+log.addEventListener("wheel",event=>{
+  if(event.ctrlKey||event.shiftKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+  let target=event.target instanceof Element?event.target:null;
+  while(target&&target!==log){
+    const style=getComputedStyle(target);
+    if(/auto|scroll/.test(style.overflowY)&&target.scrollHeight>target.clientHeight+1){
+      if((event.deltaY<0&&target.scrollTop>0)||(event.deltaY>0&&target.scrollTop+target.clientHeight<target.scrollHeight-1))return;
+    }
+    target=target.parentElement;
+  }
+  if(event.deltaY<0)following=false;
+  // Preserve native touchpad gestures and reduced-motion behavior.
+  if(reducedMotion.matches||(event.deltaMode===0&&(Math.abs(event.deltaY)<80||!Number.isInteger(event.deltaY)))){wheelAt=0;return;}
+  if(!event.cancelable||log.scrollHeight<=log.clientHeight)return;
+  event.preventDefault();
+  const now=performance.now();
+  const delta=event.deltaY*(event.deltaMode===1?20:event.deltaMode===2?log.clientHeight:1);
+  const base=now-wheelAt<180&&wheelAt>0?wheelTarget:log.scrollTop;
+  wheelTarget=Math.min(Math.max(0,base+delta),Math.max(0,log.scrollHeight-log.clientHeight));
+  wheelAt=now;
+  log.scrollTo({top:wheelTarget,behavior:"smooth"});
+},{passive:false});
+new ResizeObserver(()=>{if(following)bottom();}).observe(log);
+function append(message:Message,streaming=false,batch?:DocumentFragment):HTMLElement{
   const article=document.createElement("article");
   article.className="message "+message.role+(streaming?" streaming":"");
   article.dataset.id=String(message.id);
@@ -55,8 +94,8 @@ function append(message:Message,streaming=false,prepend=false):HTMLElement{
   const content=document.createElement("div");content.className="message-content";
   if(message.role==="assistant"&&!streaming)renderMarkdown(content,message.content);
   else content.textContent=message.content;
-  article.append(title,content);if(prepend)log.prepend(article);else log.append(article);
-  applyReplyState(article,message,streaming);if(!prepend)bottom(true);return article;
+  article.append(title,content);if(batch)batch.append(article);else log.append(article);
+  applyReplyState(article,message,streaming);if(!batch)bottom();return article;
 }
 let oldest=0, loadingOlder=false;
 const older=el<HTMLButtonElement>("older");
@@ -79,11 +118,22 @@ function syncResume():void{
 }
 function insertPage(page:MessagePage,prepend=false):void{
   const priorHeight=log.scrollHeight,priorTop=log.scrollTop;
-  const list=prepend?[...page.messages].reverse():page.messages;
-  for(const message of list)append(message,false,prepend);
+  const viewportTop=log.getBoundingClientRect().top;
+  const anchor=prepend?Array.from(log.children).find(node=>node.getBoundingClientRect().bottom>viewportTop):undefined;
+  const anchorTop=anchor?.getBoundingClientRect().top;
+  const batch=document.createDocumentFragment();
+  for(const message of page.messages)append(message,false,batch);
+  if(prepend)log.prepend(batch);else log.append(batch);
   if(page.messages.length)oldest=page.messages[0].id;
   older.hidden=!page.has_more;
-  if(prepend)log.scrollTop=priorTop+log.scrollHeight-priorHeight;else bottom(true);
+  if(prepend){
+    following=false;wheelAt=0;
+    if(anchor&&anchorTop!==undefined){
+      const offset=anchor.getBoundingClientRect().top-log.getBoundingClientRect().top-(anchorTop-viewportTop);
+      log.scrollTop+=offset;
+    }else log.scrollTop=priorTop+log.scrollHeight-priorHeight;
+    following=nearEnd();
+  }else bottom(true);
   syncResume();
 }
 older.onclick=async()=>{
@@ -153,6 +203,7 @@ async function reconcilePending():Promise<void>{
 }
 async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
   if(sending||reading)return;
+  bottom(true);
   sending=true;sync();closeSkills();error.textContent="";
   let article:HTMLElement|null=existing||null, text="", accepted=!!existing, finished=false, source="";
   const replyState:{current:Message|null}={current:null};
@@ -160,9 +211,8 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
   function paint():void{
     if(frame){cancelAnimationFrame(frame);frame=0;}
     if(!article)return;
-    const near=log.scrollHeight-log.scrollTop-log.clientHeight<140;
     article.querySelector<HTMLElement>(".message-content")!.textContent=text;
-    if(near)bottom(true);
+    bottom();
   }
   try{
     const response=await fetch(existing?"/api/chat/resume":"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
