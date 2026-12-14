@@ -156,7 +156,8 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
   if(sending||reading)return;
   sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent="Обработка…";
   let article:HTMLElement|null=existing||null, text="", accepted=!!existing, finished=false, source="";
-  let current:Message|null=null,frame=0;
+  const replyState:{current:Message|null}={current:null};
+  let frame=0;
   function paint():void{
     if(frame){cancelAnimationFrame(frame);frame=0;}
     if(!article)return;
@@ -174,7 +175,7 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
       const event=JSON.parse(line);
       if(event.type==="user"){append(event.message);accepted=true;field.value="";attachments.length=0;renderFiles();}
       if(event.type==="start"){
-        source=event.source;current=event.message as Message;text=current.content;
+        source=event.source;const current=event.message as Message;replyState.current=current;text=current.content;
         if(!article)article=append(current,true);
         else{article.dataset.id=String(current.id);applyReplyState(article,current,true);paint();}
         activity.textContent=source==="local"?"Локальный скилл…":"Генерация…";
@@ -186,7 +187,7 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
         if(!frame)frame=requestAnimationFrame(paint);
       }
       if(event.type==="done"||event.type==="interrupted"){
-        current=event.message as Message;text=current.content;paint();
+        const current=event.message as Message;replyState.current=current;text=current.content;paint();
         if(!article)article=append(current);
         else{renderMarkdown(article.querySelector<HTMLElement>(".message-content")!,current.content);applyReplyState(article,current);}
         finished=event.type==="done";bottom();
@@ -202,6 +203,7 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
     error.textContent=(e instanceof Error?e.message:"Ошибка запроса")+(accepted?" Сообщение сохранено.":"");
     if(source==="cloud")setConnection("error",error.textContent);
     if(frame)paint();
+    const current=replyState.current;
     if(article&&current&&article.classList.contains("streaming"))applyReplyState(article,{...current,content:text,status:"interrupted"});
   }finally{if(frame)cancelAnimationFrame(frame);sending=false;activity.hidden=true;sync();renderCloud();field.focus();}
 }
