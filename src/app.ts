@@ -19,7 +19,6 @@ const error = el<HTMLParagraphElement>("error");
 const button = el<HTMLButtonElement>("send");
 const attachButton = el<HTMLButtonElement>("attach");
 const inputFiles = el<HTMLInputElement>("file-input");
-const activity = el("chat-activity");
 const skills = el("skill-list");
 const skillButton = el<HTMLButtonElement>("skill-menu");
 const attachments:Attachment[] = [];
@@ -154,7 +153,7 @@ async function reconcilePending():Promise<void>{
 }
 async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
   if(sending||reading)return;
-  sending=true;sync();closeSkills();error.textContent="";activity.hidden=false;activity.textContent="Обработка…";
+  sending=true;sync();closeSkills();error.textContent="";
   let article:HTMLElement|null=existing||null, text="", accepted=!!existing, finished=false, source="";
   const replyState:{current:Message|null}={current:null};
   let frame=0;
@@ -178,12 +177,10 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
         source=event.source;const current=event.message as Message;replyState.current=current;text=current.content;
         if(!article)article=append(current,true);
         else{article.dataset.id=String(current.id);applyReplyState(article,current,true);paint();}
-        activity.textContent=source==="local"?"Локальный скилл…":"Генерация…";
-        if(source==="cloud")setConnection("checking");
       }
       if(event.type==="delta"){
         text+=event.text;
-        if(source==="cloud")setConnection("online");
+        if(source==="cloud"&&connection!=="online")setConnection("online");
         if(!frame)frame=requestAnimationFrame(paint);
       }
       if(event.type==="done"||event.type==="interrupted"){
@@ -205,7 +202,7 @@ async function sendChat(payload:object,existing?:HTMLElement):Promise<void>{
     if(frame)paint();
     const current=replyState.current;
     if(article&&current&&article.classList.contains("streaming"))applyReplyState(article,{...current,content:text,status:"interrupted"});
-  }finally{if(frame)cancelAnimationFrame(frame);sending=false;activity.hidden=true;sync();renderCloud();field.focus();}
+  }finally{if(frame)cancelAnimationFrame(frame);sending=false;sync();indicator.disabled=busy||connection==="checking";field.focus();}
 }
 type CloudState = {has_key:boolean; models:string[]; model:string};
 const win = el<HTMLElement>("settings-window");

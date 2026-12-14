@@ -55,6 +55,54 @@ class CloudSettingsTest(unittest.TestCase):
         finally:
             server.DATA, server.DB = old_data, old_db
 
+    def test_refresh_network_does_not_hold_settings_lock(self):
+        import threading
+        cloud = server.cloud_settings
+        old_data, old_db = server.DATA, server.DB
+        try:
+            with tempfile.TemporaryDirectory() as path:
+                server.DATA = Path(path)
+                server.DB = server.DATA / "test.sqlite3"
+                server.init_db()
+                with patch.object(cloud, "protect", side_effect=lambda data, decrypt=False: data[::-1]), patch.object(cloud, "catalog", return_value=["test/model"]):
+                    cloud.action(server.connect,"key",{"key":"test-secret"})
+                entered = threading.Event()
+                release = threading.Event()
+                read_done = threading.Event()
+                failures = []
+                def catalog(key):
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError("Test timeout")
+                    return ["test/model"]
+                def update():
+                    try:
+                        cloud.action(server.connect,"refresh",{})
+                    except Exception as exc:
+                        failures.append(exc)
+                def read_state():
+                    try:
+                        cloud.get(server.connect)
+                        read_done.set()
+                    except Exception as exc:
+                        failures.append(exc)
+                with patch.object(cloud, "protect", side_effect=lambda data, decrypt=False: data[::-1]), patch.object(cloud, "catalog", side_effect=catalog):
+                    worker=threading.Thread(target=update)
+                    reader=threading.Thread(target=read_state)
+                    worker.start()
+                    try:
+                        self.assertTrue(entered.wait(2))
+                        reader.start()
+                        self.assertTrue(read_done.wait(2))
+                    finally:
+                        release.set()
+                        worker.join(6)
+                        if reader.ident is not None:
+                            reader.join(6)
+                    self.assertFalse(failures)
+        finally:
+            server.DATA, server.DB = old_data, old_db
+
     @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
     def test_dpapi_roundtrip(self):
         cloud = server.cloud_settings

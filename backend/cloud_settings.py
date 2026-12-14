@@ -102,6 +102,21 @@ def get(connect):
 def action(connect, action_name, payload):
     if not isinstance(payload, dict):
         raise SettingsError("Ожидается объект JSON.")
+    # Network catalog checks must not hold the settings lock.
+    if action_name == "refresh":
+        with LOCK, closing(connect()) as db:
+            secret = read(db, "secret")
+        if not secret:
+            raise SettingsError("Сначала сохраните API-ключ.")
+        key = protect(base64.b64decode(secret), decrypt=True).decode()
+        models = catalog(key)
+        with LOCK, closing(connect()) as db, db:
+            if read(db, "secret") != secret:
+                raise SettingsError("Ключ изменился. Обновите список повторно.",409)
+            write(db, "models", json.dumps(models))
+            if read(db, "model") not in models:
+                write(db, "model", "")
+            return status(db)
     with LOCK, closing(connect()) as db, db:
         if action_name == "key":
             key = payload.get("key")
@@ -111,15 +126,6 @@ def action(connect, action_name, payload):
             encrypted = base64.b64encode(protect(key.encode())).decode("ascii")
             models = catalog(key)
             write(db, "secret", encrypted)
-            write(db, "models", json.dumps(models))
-            if read(db, "model") not in models:
-                write(db, "model", "")
-        elif action_name == "refresh":
-            secret = read(db, "secret")
-            if not secret:
-                raise SettingsError("Сначала сохраните API-ключ.")
-            key = protect(base64.b64decode(secret), decrypt=True).decode()
-            models = catalog(key)
             write(db, "models", json.dumps(models))
             if read(db, "model") not in models:
                 write(db, "model", "")

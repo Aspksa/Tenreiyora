@@ -3,6 +3,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 import webbrowser
 from contextlib import closing
 from datetime import datetime, timezone
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
@@ -187,16 +188,32 @@ class Handler(BaseHTTPRequestHandler):
             emit({"type":"start","message":reply,"source":"local" if local is not None else "cloud"})
             source = iter([local]) if local is not None else chat.stream(model,key,messages)
             received = False
+            pending = ""
+            last_flush = time.monotonic()
+
+            def flush():
+                nonlocal pending, last_flush
+                if pending:
+                    # All displayed text remains durable before emission.
+                    self.save_reply(reply["id"],answer,"streaming")
+                    emit({"type":"delta","text":pending})
+                    pending = ""
+                    last_flush = time.monotonic()
+
             try:
                 for part in source:
-                    if not received and resume and answer:
+                    first = not received
+                    if first and resume and answer:
                         part = "\n\n" + part
                     received = True
                     answer += part
-                    self.save_reply(reply["id"],answer,"streaming")
-                    emit({"type":"delta","text":part})
+                    pending += part
+                    # First text immediately; coalesce only subsequent arriving chunks.
+                    if first or len(pending) >= 256 or time.monotonic()-last_flush >= 0.04:
+                        flush()
                 if not received:
                     raise cloud_settings.SettingsError("Модель не вернула текст.",502)
+                flush()
             except cloud_settings.SettingsError as exc:
                 saved = self.save_reply(reply["id"],answer,"interrupted")
                 emit({"type":"interrupted","message":saved})
