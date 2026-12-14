@@ -77,6 +77,7 @@ function report(message:string,isError=false):void {
   notice.textContent=message; notice.dataset.error=String(isError);
 }
 function renderCloud():void {
+  win.setAttribute("aria-busy",String(busy));
   const state=el("cloud-state"); state.textContent=cloud.has_key?"Ключ сохранён":"Не подключено"; state.dataset.ok=String(cloud.has_key);
   keyInput.placeholder=cloud.has_key?"Ключ сохранён · введите новый для замены":"Введите API-ключ";
   el("model-count").textContent=cloud.models.length+" доступно";
@@ -127,7 +128,7 @@ function position(r:Rect):void{
 }
 function openSettings():void{
   if(!win.hidden){closeWindow();return;}
-  win.removeAttribute("style");win.hidden=false;expanded=false;restore=null;expandSettings.textContent="□";
+  win.removeAttribute("style");win.hidden=false;expanded=false;restore=null;expandSettings.setAttribute("aria-pressed","false");
   gear.setAttribute("aria-expanded","true");closeSettings.focus();void loadCloud();
 }
 function closeWindow():void{
@@ -137,8 +138,8 @@ gear.addEventListener("click",openSettings);
 closeSettings.addEventListener("click",closeWindow);
 document.addEventListener("keydown",event=>{if(event.key==="Escape"&&!win.hidden)closeWindow();});
 function toggleExpand():void{
-  if(expanded&&restore){position(restore);expanded=false;expandSettings.textContent="□";}
-  else{restore=rect();position({x:8,y:8,w:innerWidth-16,h:innerHeight-16});expanded=true;expandSettings.textContent="❐";}
+  if(expanded&&restore){position(restore);expanded=false;expandSettings.setAttribute("aria-pressed","false");}
+  else{restore=rect();position({x:8,y:8,w:innerWidth-16,h:innerHeight-16});expanded=true;expandSettings.setAttribute("aria-pressed","true");}
 }
 expandSettings.addEventListener("click",toggleExpand);
 drag.addEventListener("dblclick",event=>{if(!(event.target as Element).closest("button"))toggleExpand();});
