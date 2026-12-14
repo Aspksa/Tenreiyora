@@ -1,5 +1,6 @@
 """Bounded streaming chat and explicitly invoked local skills."""
 import base64
+import http.client
 import json
 import re
 import threading
@@ -7,15 +8,14 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import PurePath
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, build_opener
 
 if __package__:
-    from . import cloud_settings
+    from . import cloud_settings, transport, context_window, response_cache
 else:
-    import cloud_settings
+    import cloud_settings, transport, context_window, response_cache
 
 LOCK = threading.Lock()
-CHAT_URL = "https://foundation-models.api.cloud.ru/v1/chat/completions"
+MAX_TOKENS = 2500
 EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log", ".py", ".ts", ".js", ".css", ".html", ".xml", ".yaml", ".yml"}
 SKILLS = {"/help": "Список локальных скиллов", "/time": "Местное время компьютера", "/count": "Подсчёт слов и символов"}
 
@@ -72,29 +72,32 @@ def credentials(connect):
         return state["model"], cloud_settings.protect(base64.b64decode(encrypted), decrypt=True).decode()
 
 def context(connect, current):
-    # Bound history; always include the current message intact.
-    budget = 24000
-    result = []
-    with closing(connect()) as db:
-        rows = db.execute("SELECT role,content FROM messages WHERE status='complete' ORDER BY id DESC LIMIT 20").fetchall()
-    for row in rows:
-        if len(row["content"]) > budget:
-            break
-        result.append({"role": row["role"], "content": row["content"]})
-        budget -= len(row["content"])
-    result.reverse()
-    # Avoid beginning with an orphaned assistant reply.
-    while result and result[0]["role"] == "assistant":
-        result.pop(0)
-    return result + [{"role":"user","content":current}]
+    return context_window.history(connect,current)+[{"role":"user","content":current}]
 
-def stream(model, key, messages):
-    req = Request(CHAT_URL, data=json.dumps({"model":model,"messages":messages,"stream":True,"max_tokens":2500}, ensure_ascii=False).encode(), headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"text/event-stream"}, method="POST")
+def cache_identity(model,key,messages):
+    return response_cache.fingerprint(model,key,messages,MAX_TOKENS)
+
+def cached(model,key,messages):
+    return response_cache.lookup(cache_identity(model,key,messages))
+
+def stream(model, key, messages, cacheable=True):
+    body = json.dumps({"model":model,"messages":messages,"stream":True,"max_tokens":MAX_TOKENS}, ensure_ascii=False).encode()
+    identity = cache_identity(model,key,messages) if cacheable else None
+    parts = []
+    finish_reason = None
     try:
-        with build_opener(cloud_settings.NoRedirect()).open(req, timeout=90) as response:
+        with transport.open_chat(body,key,cloud_settings.NoRedirect) as response:
+            code = getattr(response,"status",200)
+            if code != 200:
+                if code in (401,403):
+                    raise cloud_settings.SettingsError("Cloud.ru отклонил API-ключ или доступ к модели.",403)
+                if code == 429:
+                    raise cloud_settings.SettingsError("Лимит Cloud.ru. Повторите вручную позже.",429)
+                raise cloud_settings.SettingsError("Cloud.ru: HTTP "+str(code),502)
             if "text/event-stream" not in response.headers.get("Content-Type",""):
                 raise cloud_settings.SettingsError("Модель не вернула поток SSE.",502)
             complete = False
+            done_marker = False
             for raw in response:
                 if len(raw) > 2_000_000:
                     raise cloud_settings.SettingsError("Слишком большой фрагмент ответа.",502)
@@ -104,7 +107,11 @@ def stream(model, key, messages):
                 value = line[5:].strip()
                 if value == "[DONE]":
                     complete = True
-                    break
+                    done_marker = True
+                    # Drain the framed HTTP body to permit connection reuse.
+                    continue
+                if done_marker:
+                    continue
                 event = json.loads(value)
                 if event.get("error"):
                     raise cloud_settings.SettingsError("Cloud.ru прервал генерацию.",502)
@@ -112,36 +119,31 @@ def stream(model, key, messages):
                     delta = choice.get("delta") or {}
                     text = delta.get("content")
                     if isinstance(text,str) and text:
+                        if identity is not None:
+                            parts.append(text)
                         yield text
                     if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
                         complete = True
             if not complete:
                 raise cloud_settings.SettingsError("Поток Cloud.ru завершился преждевременно.",502)
+        if identity is not None and finish_reason == "stop":
+            response_cache.remember(identity,"".join(parts))
     except HTTPError as exc:
         if exc.code in (401,403):
             raise cloud_settings.SettingsError("Cloud.ru отклонил API-ключ или доступ к модели.",403) from None
         if exc.code == 429:
             raise cloud_settings.SettingsError("Лимит Cloud.ru. Повторите вручную позже.",429) from None
         raise cloud_settings.SettingsError("Cloud.ru: HTTP "+str(exc.code),502) from None
-    except (URLError, OSError, ValueError, TypeError, AttributeError):
-        raise cloud_settings.SettingsError("Ошибка связи или формата ответа Cloud.ru.",502) from None
+    except (URLError, OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+        raise cloud_settings.SettingsError("Ошибка связи или формата ответа Cloud.ru. Повторите вручную.",502) from None
 
 def resume_context(connect, user_id, partial):
-    budget = 24000
-    result = []
     with closing(connect()) as db:
         user = db.execute("SELECT content FROM messages WHERE id=? AND role='user'", (user_id,)).fetchone()
-        if user is None:
-            raise cloud_settings.SettingsError("Исходное сообщение не найдено.", 409)
-        rows = db.execute("SELECT role,content FROM messages WHERE id<? AND status='complete' ORDER BY id DESC LIMIT 20", (user_id,)).fetchall()
-    for row in rows:
-        if len(row["content"]) > budget:
-            break
-        result.append({"role":row["role"],"content":row["content"]})
-        budget -= len(row["content"])
-    result.reverse()
-    while result and result[0]["role"] == "assistant":
-        result.pop(0)
+    if user is None:
+        raise cloud_settings.SettingsError("Исходное сообщение не найдено.",409)
+    result = context_window.history(connect,user["content"],before=user_id)
     result.append({"role":"user","content":user["content"]})
     if partial:
         result.extend([{"role":"assistant","content":partial},

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "tenreiyora.sqlite3"
 WEB = ROOT / "web"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 def connect():
     db = sqlite3.connect(DB, timeout=10)
@@ -43,7 +43,8 @@ def init_db():
             db.execute("ALTER TABLE messages ADD COLUMN status TEXT NOT NULL DEFAULT 'complete' CHECK(status IN ('complete','streaming','interrupted'))")
         if "reply_to" not in columns:
             db.execute("ALTER TABLE messages ADD COLUMN reply_to INTEGER")
-        db.execute("PRAGMA user_version=4")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_messages_status_id ON messages(status,id DESC)")
+        db.execute("PRAGMA user_version=5")
 
 class Handler(BaseHTTPRequestHandler):
     def local(self):
@@ -113,7 +114,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.chat_request(payload, resume=path.endswith("/resume"))
             if path.startswith("/api/settings/cloud/"):
                 try:
-                    return self.json(200, cloud_settings.action(connect, path.rsplit("/", 1)[-1], payload))
+                    action = path.rsplit("/",1)[-1]
+                    state = cloud_settings.action(connect,action,payload)
+                    if action in ("key","clear"):
+                        chat.response_cache.clear()
+                    return self.json(200,state)
                 except cloud_settings.SettingsError as exc:
                     return self.json(exc.status, {"error": str(exc)})
             content = payload.get("content") if isinstance(payload, dict) else None
@@ -141,6 +146,11 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE messages SET content=?,status=? WHERE id=?", (answer,status,reply_id))
             return dict(db.execute("SELECT * FROM messages WHERE id=?", (reply_id,)).fetchone())
 
+    def checkpoint_reply(self, reply_id, answer):
+        # No redundant SELECT for checkpoints; final replies still return full records.
+        with closing(connect()) as db, db:
+            db.execute("UPDATE messages SET content=? WHERE id=? AND status='streaming'",(answer,reply_id))
+
     def chat_request(self, payload, resume=False):
         if not chat.LOCK.acquire(blocking=False):
             return self.json(409, {"error":"Другой запрос уже выполняется."})
@@ -150,6 +160,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             try:
                 local = None
+                cached = None
                 if resume:
                     if not isinstance(payload,dict) or type(payload.get("id")) is not int or payload.get("consent") is not True:
                         raise cloud_settings.SettingsError("Некорректное продолжение.")
@@ -170,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise cloud_settings.SettingsError("Требуется явная отправка сообщения в Cloud.ru.")
                         model,key = chat.credentials(connect)
                         messages = chat.context(connect,content)
+                        cached = chat.cached(model,key,messages)
                     user,reply = self.begin_reply(content)
             except cloud_settings.SettingsError as exc:
                 return self.json(exc.status,{"error":str(exc)})
@@ -185,8 +197,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
             if user:
                 emit({"type":"user","message":user})
-            emit({"type":"start","message":reply,"source":"local" if local is not None else "cloud"})
-            source = iter([local]) if local is not None else chat.stream(model,key,messages)
+            origin = "local" if local is not None else ("cache" if cached is not None else "cloud")
+            emit({"type":"start","message":reply,"source":origin})
+            source = iter([local]) if local is not None else (iter([cached]) if cached is not None else chat.stream(model,key,messages,cacheable=not resume))
             received = False
             pending = ""
             last_flush = time.monotonic()
@@ -195,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
                 nonlocal pending, last_flush
                 if pending:
                     # All displayed text remains durable before emission.
-                    self.save_reply(reply["id"],answer,"streaming")
+                    self.checkpoint_reply(reply["id"],answer)
                     emit({"type":"delta","text":pending})
                     pending = ""
                     last_flush = time.monotonic()
@@ -243,7 +256,7 @@ def run():
         with closing(connect()) as db:
             storage.verify(db)
             version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version < 4:
+        if version < 5:
             storage.backup(connect, DATA, force=True)
     init_db()
     recover_pending()

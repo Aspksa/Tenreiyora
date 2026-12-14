@@ -92,8 +92,9 @@ def write(db, name, value):
     db.execute("INSERT INTO cloud_settings(name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (name,value))
 
 def status(db):
-    return {"has_key": bool(read(db, "secret")), "models": json.loads(read(db, "models", "[]")),
-            "model": read(db, "model")}
+    values = dict(db.execute("SELECT name,value FROM cloud_settings WHERE name IN ('secret','models','model')").fetchall())
+    return {"has_key": bool(values.get("secret")), "models": json.loads(values.get("models","[]")),
+            "model": values.get("model","")}
 
 def get(connect):
     with LOCK, closing(connect()) as db:
